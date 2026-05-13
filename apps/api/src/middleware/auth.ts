@@ -1,7 +1,22 @@
 import type { GrpcSessionPayload } from "@chirp/shared-types";
 import jwt from "jsonwebtoken";
 
-const JWT_SECRET = process.env.GRPC_JWT_SECRET || "chirp-grpc-jwt-secret-key-at-least-32-chars";
+// Validate JWT secret at startup - MUST be set in environment
+const JWT_SECRET = process.env.GRPC_JWT_SECRET;
+
+if (!JWT_SECRET) {
+	throw new Error(
+		"CRITICAL: GRPC_JWT_SECRET environment variable must be set. " +
+		"Generate a strong secret: openssl rand -base64 32"
+	);
+}
+
+if (JWT_SECRET.length < 32) {
+	throw new Error(
+		"CRITICAL: GRPC_JWT_SECRET must be at least 32 characters for security. " +
+		"Current length: " + JWT_SECRET.length
+	);
+}
 
 export interface AuthContext {
 	userId: string;

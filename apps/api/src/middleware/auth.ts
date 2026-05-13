@@ -1,22 +1,16 @@
-import type { GrpcSessionPayload } from "@chirp/shared-types";
+﻿import type { GrpcSessionPayload } from "@chirp/shared-types";
 import jwt from "jsonwebtoken";
 
-// Validate JWT secret at startup - MUST be set in environment
-const JWT_SECRET = process.env.GRPC_JWT_SECRET;
+const JWT_SECRET_RAW = process.env.GRPC_JWT_SECRET;
 
-if (!JWT_SECRET) {
+if (!JWT_SECRET_RAW || JWT_SECRET_RAW.length < 32) {
 	throw new Error(
-		"CRITICAL: GRPC_JWT_SECRET environment variable must be set. " +
-		"Generate a strong secret: openssl rand -base64 32"
+		"CRITICAL: GRPC_JWT_SECRET must be set and at least 32 characters. " +
+			"Generate: openssl rand -base64 32",
 	);
 }
 
-if (JWT_SECRET.length < 32) {
-	throw new Error(
-		"CRITICAL: GRPC_JWT_SECRET must be at least 32 characters for security. " +
-		"Current length: " + JWT_SECRET.length
-	);
-}
+const JWT_SECRET: string = JWT_SECRET_RAW;
 
 export interface AuthContext {
 	userId: string;
@@ -24,9 +18,6 @@ export interface AuthContext {
 	role: "user" | "admin" | "moderator";
 }
 
-/**
- * Validates a session token and returns the auth context
- */
 export function validateSessionToken(token: string): AuthContext {
 	try {
 		const decoded = jwt.verify(token, JWT_SECRET) as GrpcSessionPayload;
@@ -35,14 +26,11 @@ export function validateSessionToken(token: string): AuthContext {
 			username: decoded.username,
 			role: decoded.role,
 		};
-	} catch (error) {
+	} catch (_error) {
 		throw new Error("Invalid or expired session token");
 	}
 }
 
-/**
- * Creates a session token from auth context
- */
 export function createSessionToken(
 	context: AuthContext,
 	expiresInSeconds: number = 7 * 24 * 60 * 60,
@@ -58,9 +46,6 @@ export function createSessionToken(
 	);
 }
 
-/**
- * Requires authentication - throws if token is invalid
- */
 export function requireAuth(token: string | undefined): AuthContext {
 	if (!token) {
 		throw new Error("Authentication required");
@@ -68,18 +53,12 @@ export function requireAuth(token: string | undefined): AuthContext {
 	return validateSessionToken(token);
 }
 
-/**
- * Requires admin or moderator role
- */
 export function requireAdmin(context: AuthContext): void {
 	if (context.role !== "admin" && context.role !== "moderator") {
 		throw new Error("Admin access required");
 	}
 }
 
-/**
- * Requires admin role specifically
- */
 export function requireSuperAdmin(context: AuthContext): void {
 	if (context.role !== "admin") {
 		throw new Error("Super admin access required");

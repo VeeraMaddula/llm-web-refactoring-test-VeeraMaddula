@@ -42,13 +42,13 @@ interface PostWithAuthor {
 async function enrichPosts(postList: PostWithAuthor[], userId?: string) {
 	if (postList.length === 0) return [];
 
-	const postIds = postList.map(p => p.id);
+	const postIds = postList.map((p) => p.id);
 
 	// Batch query: like counts per post
 	const likeCounts = await db
 		.select({
 			postId: likes.postId,
-			count: sql<number>`count(*)`.as('count'),
+			count: sql<number>`count(*)`.as("count"),
 		})
 		.from(likes)
 		.where(inArray(likes.postId, postIds))
@@ -58,7 +58,7 @@ async function enrichPosts(postList: PostWithAuthor[], userId?: string) {
 	const commentCounts = await db
 		.select({
 			postId: comments.postId,
-			count: sql<number>`count(*)`.as('count'),
+			count: sql<number>`count(*)`.as("count"),
 		})
 		.from(comments)
 		.where(inArray(comments.postId, postIds))
@@ -71,15 +71,17 @@ async function enrichPosts(postList: PostWithAuthor[], userId?: string) {
 			.select({ postId: likes.postId })
 			.from(likes)
 			.where(and(inArray(likes.postId, postIds), eq(likes.userId, userId)));
-		likedPostIds = new Set(userLikes.map(l => l.postId));
+		likedPostIds = new Set(
+			userLikes.map((l) => l.postId).filter((id): id is string => id !== null),
+		);
 	}
 
 	// Build lookup maps
-	const likeMap = new Map(likeCounts.map(l => [l.postId, l.count]));
-	const commentMap = new Map(commentCounts.map(c => [c.postId, c.count]));
+	const likeMap = new Map(likeCounts.map((l) => [l.postId, l.count]));
+	const commentMap = new Map(commentCounts.map((c) => [c.postId, c.count]));
 
 	// Enrich posts
-	return postList.map(post => ({
+	return postList.map((post) => ({
 		...post,
 		likeCount: likeMap.get(post.id) || 0,
 		commentCount: commentMap.get(post.id) || 0,

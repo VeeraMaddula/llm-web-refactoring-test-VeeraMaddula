@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { db, schema } from "../db";
 import { processMentions } from "./mentions.service";
 import { generateId } from "./utils";
@@ -19,9 +19,77 @@ export interface UpdatePostInput {
 export interface GetPostsOptions {
 	limit?: number;
 	offset?: number;
-	userId?: string; // For checking if liked
+	userId?: string;
 }
 
+interface PostWithAuthor {
+	id: string;
+	content: string;
+	createdAt: Date;
+	updatedAt: Date;
+	author: {
+		id: string;
+		username: string;
+		displayName: string;
+		avatarUrl: string | null;
+	} | null;
+}
+
+/**
+ * Batch-enrich posts with counts and like status (prevents N+1 queries)
+ * Reduces 3N+1 queries to 4 queries total
+ */
+async function enrichPosts(postList: PostWithAuthor[], userId?: string) {
+	if (postList.length === 0) return [];
+
+	const postIds = postList.map(p => p.id);
+
+	// Batch query: like counts per post
+	const likeCounts = await db
+		.select({
+			postId: likes.postId,
+			count: sql<number>`count(*)`.as('count'),
+		})
+		.from(likes)
+		.where(inArray(likes.postId, postIds))
+		.groupBy(likes.postId);
+
+	// Batch query: comment counts per post
+	const commentCounts = await db
+		.select({
+			postId: comments.postId,
+			count: sql<number>`count(*)`.as('count'),
+		})
+		.from(comments)
+		.where(inArray(comments.postId, postIds))
+		.groupBy(comments.postId);
+
+	// Batch query: user's liked posts
+	let likedPostIds = new Set<string>();
+	if (userId) {
+		const userLikes = await db
+			.select({ postId: likes.postId })
+			.from(likes)
+			.where(and(inArray(likes.postId, postIds), eq(likes.userId, userId)));
+		likedPostIds = new Set(userLikes.map(l => l.postId));
+	}
+
+	// Build lookup maps
+	const likeMap = new Map(likeCounts.map(l => [l.postId, l.count]));
+	const commentMap = new Map(commentCounts.map(c => [c.postId, c.count]));
+
+	// Enrich posts
+	return postList.map(post => ({
+		...post,
+		likeCount: likeMap.get(post.id) || 0,
+		commentCount: commentMap.get(post.id) || 0,
+		isLiked: likedPostIds.has(post.id),
+	}));
+}
+
+/**
+ * Single-post counts (used only for getPost - single item lookup)
+ */
 async function getPostCounts(postId: string, userId?: string) {
 	const likesResult = await db
 		.select({ count: sql<number>`count(*)` })
@@ -68,7 +136,6 @@ export async function createPost(input: CreatePostInput) {
 		authorId: input.authorId,
 	});
 
-	// Process mentions and create notifications
 	await processMentions(input.content, input.authorId, postId);
 
 	return { postId };
@@ -124,7 +191,6 @@ export async function updatePost(input: UpdatePostInput) {
 		throw new Error("You can only edit your own posts");
 	}
 
-	// Check edit window (5 minutes)
 	const now = Date.now();
 	const postTime = post.createdAt.getTime();
 	if (now - postTime > 300000) {
@@ -181,14 +247,7 @@ export async function getPosts(options: GetPostsOptions = {}) {
 		.limit(limit)
 		.offset(offset);
 
-	const postsWithCounts = await Promise.all(
-		result.map(async (post) => {
-			const counts = await getPostCounts(post.id, options.userId);
-			return { ...post, ...counts };
-		}),
-	);
-
-	return postsWithCounts;
+	return enrichPosts(result, options.userId);
 }
 
 export async function getUserPosts(username: string, userId?: string) {
@@ -216,12 +275,8 @@ export async function getUserPosts(username: string, userId?: string) {
 		.where(eq(posts.authorId, user.id))
 		.orderBy(desc(posts.createdAt));
 
-	const postsWithCounts = await Promise.all(
-		result.map(async (post) => {
-			const counts = await getPostCounts(post.id, userId);
-			return { ...post, ...counts };
-		}),
-	);
-
-	return postsWithCounts;
+	return enrichPosts(result, userId);
 }
+
+// Export enrichPosts for reuse in other services
+export { enrichPosts };

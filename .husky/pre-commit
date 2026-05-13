@@ -1,0 +1,5 @@
+#!/bin/sh
+. "$(dirname "$0")/_/husky.sh"
+
+# Fast pre-commit validation - only staged files
+pnpm exec lint-staged
